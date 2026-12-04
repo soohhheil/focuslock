@@ -22,7 +22,7 @@
 Most productivity apps block distractions while you're trying to work, yet leave you glued to your chair for hours. **Focus Lock** takes the opposite approach:
 
 - **During Work:** Your PC stays 100% free — only a tiny, customizable floating timer sits quietly on top.
-- **During Breaks:** Every monitor locks behind a calm, frosted-glass overlay over your own Windows desktop wallpaper, taskbars hide, and escape shortcuts (`Win`, `Alt+Tab`, `Alt+Esc`, `Ctrl+Esc`, `Alt+F4`, `PrintScreen`) are intercepted via a native `WH_KEYBOARD_LL` hook so you actually stand up and rest.
+- **During Breaks:** Every monitor locks behind a calm, frosted-glass overlay over your own Windows desktop wallpaper, the fullscreen lock window covers the taskbar, and escape shortcuts (`Win`, `Alt+Tab`, `Alt+Esc`, `Ctrl+Esc`, `Alt+F4`, `PrintScreen`, `Alt+Space`, Menu key) are intercepted via a native `WH_KEYBOARD_LL` hook so you actually stand up and rest.
 
 ---
 
@@ -50,6 +50,8 @@ Choose how strict your session should be before clicking **Start**:
   1. **40-Character Random Code** — Paste disabled; any typo generates a brand-new code.
   2. **4 Sequential Math Problems** — Multi-step arithmetic; one mistake resets back to step 1.
   3. **20-Second Continuous Hold** — Hold the emergency button without releasing for 20 full seconds.
+
+The session ends after the final work cycle — there is no trailing break after the last work interval.
 
 ---
 
@@ -79,16 +81,16 @@ Both GNU-style (`--work`) and PowerShell-style (`-Work`) flags are supported:
 | `--break` / `-Break` | Break interval in minutes (`1–120`) | Saved or `5` |
 | `--cycles` / `-Cycles` | Number of focus cycles (`1–24`) | Saved or `4` |
 | `--start` / `-Start` | Skip setup screen and start immediately | Off |
-| `--unlock` / `-Unlock` | Keyword to quit (or open challenge in Hard Mode) | `unlock` |
+| `--unlock` / `-Unlock` | Keyword to quit (or open challenge in Hard Mode) (`""` disables) | `unlock` |
 | `--skip-word` / `-SkipWord` | Keyword to skip a break (`""` disables) | `skip` |
 
-Settings are persisted to `%APPDATA%\FocusLock\settings.json` (UTF-8 BOM compatible with the original PowerShell version).
+Settings are persisted to `%APPDATA%\FocusLock\settings.json`, written as plain UTF-8. Reading is BOM-tolerant for settings files written by the original PowerShell version.
 
 ---
 
 ## Architecture
 
-- **Backend (`src-tauri/src/`)**: Rust + **Tauri v2** + `windows` crate (`WH_KEYBOARD_LL`, taskbar show/hide, `SPI_GETDESKWALLPAPER`, `MessageBeep`, `Monitor` enumeration).
+- **Backend (`src-tauri/src/`)**: Rust + **Tauri v2** + `windows` crate (`WH_KEYBOARD_LL`, `SPI_GETDESKWALLPAPER`, `MessageBeep`, `Monitor` enumeration).
 - **Frontend (`ui/`)**: Zero-bundler vanilla HTML/CSS/JS running inside Windows WebView2 (no `node_modules` required).
 
 ---
@@ -102,15 +104,19 @@ Requires **Rust** (`stable-x86_64-pc-windows-msvc`) and Windows 10/11 (WebView2 
 cd src-tauri
 cargo test
 
-# Build standalone executable into dist\FocusLock.exe
+# Build the portable standalone executable into dist\FocusLock.exe
 cd ..
 .\Build-Exe.bat
+
+# Build the NSIS installer instead (requires the Tauri CLI)
+.\Build-Installer.bat
 ```
 
 ---
 
 ## Limitations
 
-- Windows protects `Ctrl+Alt+Del` at the OS level; no standard user-mode application can intercept it. Focus Lock makes distraction costly, not impossible.
+- During a break, the low-level keyboard hook blocks the `Win` key itself — so `Win+D`, `Win+Tab`, `Win+R`, `Win+E` and `Win+L` never reach Windows — plus `Alt+Tab`, `Alt+Esc`, `Ctrl+Esc`, `Alt+F4`, `PrintScreen`, `Alt+Space` and the Menu/Apps key. `Ctrl+Shift+Esc` is blocked because `Esc` with `Ctrl` held is intercepted.
+- Windows protects `Ctrl+Alt+Del` at the OS level; no standard user-mode application can intercept it (it is the secure attention sequence). Focus Lock makes distraction costly, not impossible.
 
 MIT Licensed · [Persian Documentation](README.fa.md)

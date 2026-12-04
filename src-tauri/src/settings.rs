@@ -39,6 +39,17 @@ fn default_break() -> u32 {
 fn default_cycles() -> u32 {
     4
 }
+
+/// Valid ranges for session lengths (minutes / cycles). These are the
+/// single source of truth: `validate_field` in state.rs, `sanitize()` and
+/// `AppState::new` all clamp/validate against them.
+pub const MIN_WORK_MIN: u32 = 1;
+pub const MAX_WORK_MIN: u32 = 240;
+pub const MIN_BREAK_MIN: u32 = 1;
+pub const MAX_BREAK_MIN: u32 = 120;
+pub const MIN_CYCLES: u32 = 1;
+pub const MAX_CYCLES: u32 = 24;
+
 fn default_scale() -> f64 {
     1.0
 }
@@ -102,6 +113,12 @@ impl Settings {
         if self.cycles == 0 {
             self.cycles = default_cycles();
         }
+        // Clamp after the 0 -> default fix above, so out-of-range values
+        // from the CLI or a hand-edited settings.json can never produce
+        // e.g. a 9999-minute work interval.
+        self.work = self.work.clamp(MIN_WORK_MIN, MAX_WORK_MIN);
+        self.break_min = self.break_min.clamp(MIN_BREAK_MIN, MAX_BREAK_MIN);
+        self.cycles = self.cycles.clamp(MIN_CYCLES, MAX_CYCLES);
         self.widget_scale = self.widget_scale.clamp(0.75, 1.80);
         self.widget_opacity = self.widget_opacity.clamp(0.0, 1.00);
     }
@@ -148,12 +165,15 @@ pub fn save_settings(settings: &Settings) {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_settings_str, FocusMode, HardChallengeKind};
+    use super::{
+        parse_settings_str, FocusMode, HardChallengeKind, Settings, MAX_BREAK_MIN, MAX_CYCLES,
+        MAX_WORK_MIN,
+    };
 
     #[test]
     fn parses_utf8_bom_and_defaults_new_fields() {
         let bom_json =
-            "\u{feff}{\n  \"work\": 45,\n  \"break\": 10,\n  \"longBreak\": 25,\n  \"cycles\": 3\n}";
+            "\u{feff}{\n  \"work\": 45,\n  \"break\": 10,\n  \"cycles\": 3\n}";
         let s = parse_settings_str(bom_json);
         assert_eq!(s.work, 45);
         assert_eq!(s.break_min, 10);
@@ -164,5 +184,31 @@ mod tests {
         assert!((s.widget_opacity - 0.96).abs() < 1e-6);
         assert!(!s.borderless);
         assert!(!s.click_through);
+    }
+
+    #[test]
+    fn sanitize_clamps_out_of_range_values() {
+        let mut s = Settings {
+            work: 9999,
+            break_min: 999,
+            cycles: 99,
+            ..Settings::default()
+        };
+        s.sanitize();
+        assert_eq!(s.work, MAX_WORK_MIN);
+        assert_eq!(s.break_min, MAX_BREAK_MIN);
+        assert_eq!(s.cycles, MAX_CYCLES);
+
+        // Zero still falls back to the defaults, it is not clamped to 1.
+        let mut zero = Settings {
+            work: 0,
+            break_min: 0,
+            cycles: 0,
+            ..Settings::default()
+        };
+        zero.sanitize();
+        assert_eq!(zero.work, 30);
+        assert_eq!(zero.break_min, 5);
+        assert_eq!(zero.cycles, 4);
     }
 }

@@ -1,21 +1,20 @@
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
-use windows::core::w;
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentProcessId, GetCurrentThreadId};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SetFocus, VK_CONTROL, VK_ESCAPE, VK_F4, VK_LWIN, VK_MENU, VK_RWIN,
-    VK_SNAPSHOT, VK_TAB,
+    GetAsyncKeyState, SetFocus, VK_APPS, VK_CONTROL, VK_ESCAPE, VK_F4, VK_LWIN, VK_MENU, VK_RWIN,
+    VK_SNAPSHOT, VK_SPACE, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, CallNextHookEx, EnumWindows, FindWindowW, GetClassNameW,
-    GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, SetForegroundWindow,
-    SetWindowPos, SetWindowsHookExW, ShowWindow, SystemParametersInfoW, UnhookWindowsHookEx,
-    HHOOK, HWND_TOPMOST, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, MB_ICONEXCLAMATION, SM_CXSCREEN,
-    SM_CYSCREEN, SPI_GETDESKWALLPAPER, SPI_GETWORKAREA, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW,
-    SW_HIDE, SW_SHOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WH_KEYBOARD_LL,
+    BringWindowToTop, CallNextHookEx, GetForegroundWindow, GetSystemMetrics,
+    GetWindowThreadProcessId, SetForegroundWindow, SetWindowPos, SetWindowsHookExW,
+    SystemParametersInfoW, UnhookWindowsHookEx, HHOOK, HWND_TOPMOST, KBDLLHOOKSTRUCT,
+    LLKHF_ALTDOWN, MB_ICONEXCLAMATION, SM_CXSCREEN, SM_CYSCREEN, SPI_GETDESKWALLPAPER,
+    SPI_GETWORKAREA, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    WH_KEYBOARD_LL,
 };
 
 static BLOCKING: AtomicBool = AtomicBool::new(false);
@@ -66,11 +65,19 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LP
             || (kbd.flags.0 & LLKHF_ALTDOWN.0) != 0;
         let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
 
+        // Blocking the Win key itself also blocks every Win+<key> combo
+        // (Win+D, Win+Tab, Win+R, Win+E, Win+L, ...), since the combo
+        // never reaches Windows. Likewise Ctrl+Shift+Esc is blocked
+        // because Esc with Ctrl held is intercepted below.
+        // Ctrl+Alt+Del cannot be intercepted by any user-mode app: it is
+        // the OS secure attention sequence, handled below the hook.
         let block = vk == VK_LWIN.0 as u32
             || vk == VK_RWIN.0 as u32
+            || vk == VK_APPS.0 as u32
             || (vk == VK_TAB.0 as u32 && alt)
             || (vk == VK_ESCAPE.0 as u32 && (alt || ctrl))
             || (vk == VK_F4.0 as u32 && alt)
+            || (vk == VK_SPACE.0 as u32 && alt)
             || vk == VK_SNAPSHOT.0 as u32;
 
         if block {
@@ -79,36 +86,6 @@ unsafe extern "system" fn ll_keyboard_proc(code: i32, wparam: WPARAM, lparam: LP
     }
     let raw = HOOK_HANDLE.load(Ordering::Relaxed);
     CallNextHookEx(HHOOK(raw as *mut _), code, wparam, lparam)
-}
-
-unsafe extern "system" fn enum_taskbar_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
-    let mut buf = [0u16; 64];
-    let len = GetClassNameW(hwnd, &mut buf);
-    if len > 0 {
-        let cls = String::from_utf16_lossy(&buf[..len as usize]);
-        if cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" {
-            let cmd = if lparam.0 != 0 { SW_SHOW } else { SW_HIDE };
-            let _ = ShowWindow(hwnd, cmd);
-        }
-    }
-    BOOL(1)
-}
-
-pub fn set_taskbar(visible: bool) {
-    unsafe {
-        let cmd = if visible { SW_SHOW } else { SW_HIDE };
-        let _ = EnumWindows(Some(enum_taskbar_proc), LPARAM(if visible { 1 } else { 0 }));
-        if let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) {
-            if !tray.0.is_null() {
-                let _ = ShowWindow(tray, cmd);
-            }
-        }
-        if let Ok(start) = FindWindowW(w!("Button"), w!("Start")) {
-            if !start.0.is_null() {
-                let _ = ShowWindow(start, cmd);
-            }
-        }
-    }
 }
 
 pub fn play_chime() {
@@ -295,7 +272,6 @@ impl SafetyGuard {
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             set_blocking(false);
-            set_taskbar(true);
             remove_hook();
             prev(info);
         }));
@@ -305,7 +281,6 @@ impl SafetyGuard {
 impl Drop for SafetyGuard {
     fn drop(&mut self) {
         set_blocking(false);
-        set_taskbar(true);
         remove_hook();
     }
 }
