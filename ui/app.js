@@ -378,11 +378,14 @@ function applySnapshot(snap) {
     el.lPauseLabel.textContent = snap.paused ? "ادامه استراحت" : "مکث استراحت";
 
     if (isHard) {
-      el.lHint.textContent = `حالت سخت فعال است · خروج اضطراری: ${snap.unlockWord}`;
-    } else if (snap.skipWord) {
-      el.lHint.textContent = `رد کردن: ${snap.skipWord} · بستن: ${snap.unlockWord}`;
+      el.lHint.textContent = snap.unlockWord
+        ? `حالت سخت فعال است · خروج اضطراری: ${snap.unlockWord}`
+        : "حالت سخت فعال است";
     } else {
-      el.lHint.textContent = `بستن: ${snap.unlockWord}`;
+      const parts = [];
+      if (snap.skipWord) parts.push(`رد کردن: ${snap.skipWord}`);
+      if (snap.unlockWord) parts.push(`بستن: ${snap.unlockWord}`);
+      el.lHint.textContent = parts.join(" · ");
     }
 
     renderChallengeInto(el.lChallengeBox, snap.challenge);

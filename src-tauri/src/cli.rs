@@ -93,9 +93,9 @@ impl CliArgs {
                 }
                 "unlock" => {
                     if let Some(v) = next_val(&mut i) {
-                        if !v.is_empty() {
-                            out.unlock = v;
-                        }
+                        // An empty unlock word disables typing-to-quit, the
+                        // same as --skip-word "" disables skipping.
+                        out.unlock = v;
                     }
                 }
                 "skipword" => {
@@ -133,5 +133,14 @@ mod tests {
         assert_eq!(gnu.break_min, 10);
         assert_eq!(gnu.unlock, "exit");
         assert!(!gnu.start);
+    }
+
+    #[test]
+    fn empty_unlock_word_disables_typing_to_quit() {
+        let args = CliArgs::parse_from(["--unlock", ""]);
+        assert_eq!(args.unlock, "");
+
+        let inline = CliArgs::parse_from(["--unlock="]);
+        assert_eq!(inline.unlock, "");
     }
 }

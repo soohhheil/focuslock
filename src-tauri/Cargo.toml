@@ -1,6 +1,6 @@
 [package]
 name = "focuslock"
-version = "1.1.0"
+version = "1.1.1"
 description = "Focus Lock — Windows focus timer that locks the screen during breaks"
 authors = ["soheil"]
 license = "MIT"

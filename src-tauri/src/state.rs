@@ -1,10 +1,12 @@
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
 use crate::cli::CliArgs;
 use crate::settings::{
-    load_settings, save_settings, FocusMode, HardChallengeKind, Settings,
+    load_settings, save_settings, FocusMode, HardChallengeKind, Settings, MAX_BREAK_MIN,
+    MAX_CYCLES, MAX_WORK_MIN, MIN_BREAK_MIN, MIN_CYCLES, MIN_WORK_MIN,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -125,12 +127,27 @@ pub struct ActiveChallenge {
     seed: u64,
 }
 
+/// Counter mixed into every challenge seed so two challenges created in
+/// the same nanosecond still get different seeds.
+static NEXT_SEED: AtomicU64 = AtomicU64::new(0);
+
 impl Default for ActiveChallenge {
     fn default() -> Self {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos() as u64)
             .unwrap_or(42);
+        // Mix wall-clock time with the process id and a per-process
+        // counter. This is still NOT cryptographic randomness — the hard
+        // challenge is self-discipline, not a security boundary — but the
+        // seed is no longer guessable from the clock alone.
+        let counter = NEXT_SEED.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id() as u64;
+        let seed = nanos
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ pid.wrapping_mul(0xBF58_476D_1CE4_E5B9)
+            ^ counter.wrapping_mul(0x94D0_49BB_1331_11EB)
+            ^ 0xA5A5_5A5A_1234_5678;
         Self {
             active: false,
             kind: HardChallengeKind::RandomText,
@@ -141,7 +158,7 @@ impl Default for ActiveChallenge {
             hold_started_at: None,
             hold_required_secs: 20,
             error: None,
-            seed: nanos ^ 0xA5A5_5A5A_1234_5678,
+            seed,
         }
     }
 }
@@ -325,9 +342,14 @@ pub struct AppState {
 impl AppState {
     pub fn new(cli: CliArgs) -> Self {
         let saved = load_settings();
+        // CLI values bypass start_session()'s validate_field(), so clamp
+        // them here to the same ranges; 0 still means "not provided".
         let work_min = if cli.work > 0 { cli.work } else { saved.work };
+        let work_min = work_min.clamp(MIN_WORK_MIN, MAX_WORK_MIN);
         let break_min = if cli.break_min > 0 { cli.break_min } else { saved.break_min };
+        let break_min = break_min.clamp(MIN_BREAK_MIN, MAX_BREAK_MIN);
         let cycles = if cli.cycles > 0 { cli.cycles } else { saved.cycles };
+        let cycles = cycles.clamp(MIN_CYCLES, MAX_CYCLES);
 
         Self {
             view: ViewMode::Setup,
@@ -429,9 +451,9 @@ impl AppState {
         mode: FocusMode,
         hard_challenge: HardChallengeKind,
     ) -> Result<(), String> {
-        let w = validate_field(work_raw, 1, 240, "زمان کار")?;
-        let b = validate_field(break_raw, 1, 120, "زمان استراحت")?;
-        let c = validate_field(cycles_raw, 1, 24, "تعداد دوره‌ها")?;
+        let w = validate_field(work_raw, MIN_WORK_MIN, MAX_WORK_MIN, "زمان کار")?;
+        let b = validate_field(break_raw, MIN_BREAK_MIN, MAX_BREAK_MIN, "زمان استراحت")?;
+        let c = validate_field(cycles_raw, MIN_CYCLES, MAX_CYCLES, "تعداد دوره‌ها")?;
 
         self.work_min = w;
         self.break_min = b;
@@ -506,9 +528,9 @@ impl AppState {
         if self.mode == FocusMode::Hard {
             return Err("در حالت سخت امکان ویرایش زمان وجود ندارد.".to_string());
         }
-        let w = validate_field(work_raw, 1, 240, "زمان کار")?;
-        let b = validate_field(break_raw, 1, 120, "زمان استراحت")?;
-        let c = validate_field(cycles_raw, self.cycle.max(1), 24, "تعداد دوره‌ها")?;
+        let w = validate_field(work_raw, MIN_WORK_MIN, MAX_WORK_MIN, "زمان کار")?;
+        let b = validate_field(break_raw, MIN_BREAK_MIN, MAX_BREAK_MIN, "زمان استراحت")?;
+        let c = validate_field(cycles_raw, self.cycle.max(1), MAX_CYCLES, "تعداد دوره‌ها")?;
 
         if let Some(rem_str) = remaining_mins_raw {
             let trimmed = rem_str.trim();
@@ -561,6 +583,8 @@ impl AppState {
     }
 
     /// Advances to the next phase. Returns `true` when all cycles have finished.
+    /// Intentional: the session ends after the final work cycle — there is
+    /// no trailing break after the last work interval.
     pub fn next_phase(&mut self) -> bool {
         self.editor_open = false;
         self.pre_break_chimed = false;
@@ -683,7 +707,7 @@ mod tests {
     }
 
     #[test]
-    fn cycles_alternate_work_and_rest_without_long_break() {
+    fn cycles_alternate_work_and_rest() {
         let mut s = make_state();
         assert!(s
             .start_session("25", "5", "4", FocusMode::Normal, HardChallengeKind::RandomText)
@@ -697,6 +721,21 @@ mod tests {
             assert_eq!(s.cycle, c + 1);
         }
         assert!(s.next_phase());
+    }
+
+    #[test]
+    fn cli_values_are_clamped_to_valid_ranges() {
+        let s = AppState::new(CliArgs {
+            work: 999,
+            break_min: 999,
+            cycles: 99,
+            start: false,
+            unlock: "unlock".to_string(),
+            skip_word: "skip".to_string(),
+        });
+        assert_eq!(s.work_min, 240);
+        assert_eq!(s.break_min, 120);
+        assert_eq!(s.cycles, 24);
     }
 
     #[test]
