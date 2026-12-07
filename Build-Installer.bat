@@ -17,10 +17,10 @@ if errorlevel 1 (
 )
 
 pushd "%~dp0src-tauri"
-cargo tauri build
+cargo tauri build -- --profile dist
 if errorlevel 1 (
     popd
     exit /b 1
 )
 popd
-echo Installer built in: %~dp0src-tauri\target\release\bundle\nsis\
+echo Installer built in: %~dp0src-tauri\target\dist\bundle\nsis\

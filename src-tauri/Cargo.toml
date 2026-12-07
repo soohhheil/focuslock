@@ -34,7 +34,15 @@ features = [
 ]
 
 [profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 16
+incremental = true
+strip = true
+
+[profile.dist]
+inherits = "release"
 opt-level = "s"
 lto = true
 codegen-units = 1
-strip = true
+incremental = false
