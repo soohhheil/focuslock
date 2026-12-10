@@ -32,6 +32,8 @@ const el = {
   modeNormalBtn: document.getElementById("mode-normal-btn"),
   modeHardBtn: document.getElementById("mode-hard-btn"),
   hardChallengePicker: document.getElementById("hard-challenge-picker"),
+  blockedSitesSection: document.getElementById("blocked-sites-section"),
+  blockedSitesBox: document.getElementById("blocked-sites-box"),
   setupScale: document.getElementById("setup-scale"),
   setupScaleVal: document.getElementById("setup-scale-val"),
   setupOpacity: document.getElementById("setup-opacity"),
@@ -45,6 +47,7 @@ const el = {
   wDot: document.getElementById("w-dot"),
   wPhase: document.getElementById("w-phase"),
   wClock: document.getElementById("w-clock"),
+  wBlockNote: document.getElementById("w-block-note"),
   wPlus5Btn: document.getElementById("w-plus5-btn"),
   wBar: document.getElementById("w-bar"),
   pauseBtn: document.getElementById("pause-btn"),
@@ -126,6 +129,7 @@ function updateSetupModeUI() {
   el.modeHardBtn.classList.toggle("active", selectedMode === "hard");
   el.modeHardBtn.classList.toggle("hard", selectedMode === "hard");
   el.hardChallengePicker.classList.toggle("hidden", selectedMode !== "hard");
+  el.blockedSitesSection.classList.toggle("hidden", selectedMode !== "hard");
   for (const btn of el.hardChallengePicker.querySelectorAll(".ch-chip")) {
     btn.classList.toggle("active", btn.dataset.challenge === selectedHardChallenge);
   }
@@ -273,6 +277,7 @@ function applySnapshot(snap) {
       selectedMode = snap.mode;
       selectedHardChallenge = snap.hardChallenge;
       updateSetupModeUI();
+      el.blockedSitesBox.value = (snap.blockedSites || []).join(", ");
 
       el.setupScale.value = String(Math.round(snap.widgetScale * 100));
       el.setupScaleVal.textContent = `${Math.round(snap.widgetScale * 100)}%`;
@@ -309,6 +314,10 @@ function applySnapshot(snap) {
 
     el.wClock.classList.toggle("paused", snap.paused);
     el.wClock.textContent = snap.clockText;
+    el.wBlockNote.classList.toggle("hidden", !snap.sitesBlocked);
+    if (snap.sitesBlocked) {
+      el.wBlockNote.textContent = `🚫 بلاک شده: ${(snap.blockedSites || []).join("، ")}`;
+    }
     el.wBar.style.width = `${(snap.progress * 100).toFixed(2)}%`;
     el.wBar.classList.toggle("warning", snap.preBreakWarning);
 
@@ -411,6 +420,9 @@ function buildPresets() {
 
 async function handleStartSession() {
   try {
+    // Save the blocked-sites field first: typing it does not blur the
+    // input before the start click in every case.
+    await invoke("set_blocked_sites", { sites: el.blockedSitesBox.value });
     const snap = await invoke("start_session", {
       work: el.workBox.value,
       breakMin: el.breakBox.value,
@@ -571,6 +583,9 @@ for (const btn of el.hardChallengePicker.querySelectorAll(".ch-chip")) {
   });
 }
 
+el.blockedSitesBox.addEventListener("change", () => {
+  invoke("set_blocked_sites", { sites: el.blockedSitesBox.value }).then(applySnapshot);
+});
 el.setupScale.addEventListener("input", () => pushUnifiedAppearance(el.setupScale, el.setupScaleVal, el.setupOpacity, el.setupOpacityVal, el.setupBorderless, el.setupClickThrough, true, "scale"));
 el.setupOpacity.addEventListener("input", () => pushUnifiedAppearance(el.setupScale, el.setupScaleVal, el.setupOpacity, el.setupOpacityVal, el.setupBorderless, el.setupClickThrough, true, "opacity"));
 el.setupBorderless.addEventListener("change", () => pushUnifiedAppearance(el.setupScale, el.setupScaleVal, el.setupOpacity, el.setupOpacityVal, el.setupBorderless, el.setupClickThrough, true, "borderless"));

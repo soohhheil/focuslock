@@ -3,6 +3,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::siteblock::parse_blocked_sites;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FocusMode {
@@ -57,7 +59,7 @@ fn default_opacity() -> f64 {
     0.96
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     #[serde(default = "default_work")]
@@ -70,6 +72,11 @@ pub struct Settings {
     pub mode: FocusMode,
     #[serde(default)]
     pub hard_challenge: HardChallengeKind,
+    /// Sites blocked (via the hosts file) during a Hard Mode session.
+    /// Free-form list; each entry is normalized in `sanitize()`.
+    /// Empty by default. At most 10 sites are kept.
+    #[serde(default)]
+    pub blocked_sites: Vec<String>,
     #[serde(default = "default_scale")]
     pub widget_scale: f64,
     #[serde(default = "default_opacity")]
@@ -92,6 +99,7 @@ impl Default for Settings {
             cycles: default_cycles(),
             mode: FocusMode::Normal,
             hard_challenge: HardChallengeKind::RandomText,
+            blocked_sites: Vec::new(),
             widget_scale: default_scale(),
             widget_opacity: default_opacity(),
             borderless: false,
@@ -121,6 +129,9 @@ impl Settings {
         self.cycles = self.cycles.clamp(MIN_CYCLES, MAX_CYCLES);
         self.widget_scale = self.widget_scale.clamp(0.75, 1.80);
         self.widget_opacity = self.widget_opacity.clamp(0.0, 1.00);
+        // Normalize the blocked-site list (drops invalid entries,
+        // deduplicates, caps at MAX_BLOCKED_SITES).
+        self.blocked_sites = parse_blocked_sites(&self.blocked_sites.join(","));
     }
 }
 
@@ -180,10 +191,30 @@ mod tests {
         assert_eq!(s.cycles, 3);
         assert_eq!(s.mode, FocusMode::Normal);
         assert_eq!(s.hard_challenge, HardChallengeKind::RandomText);
+        assert!(s.blocked_sites.is_empty());
         assert!((s.widget_scale - 1.0).abs() < 1e-6);
         assert!((s.widget_opacity - 0.96).abs() < 1e-6);
         assert!(!s.borderless);
         assert!(!s.click_through);
+    }
+
+    #[test]
+    fn parses_blocked_sites_and_sanitize_normalizes_them() {
+        let s = parse_settings_str(
+            "{\n  \"work\": 30,\n  \"blockedSites\": [\"https://www.instagram.com/\", \"youtube.com\", \"bad host\", \"instagram.com\"]\n}",
+        );
+        assert_eq!(s.blocked_sites, vec!["instagram.com", "youtube.com"]);
+
+        let mut dirty = Settings {
+            blocked_sites: vec![
+                "  YouTube.com ".to_string(),
+                "youtube.com".to_string(),
+                "not a site".to_string(),
+            ],
+            ..Settings::default()
+        };
+        dirty.sanitize();
+        assert_eq!(dirty.blocked_sites, vec!["youtube.com"]);
     }
 
     #[test]

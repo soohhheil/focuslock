@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
+use crate::siteblock::remove_block;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -271,6 +272,7 @@ impl SafetyGuard {
     pub fn install_panic_hook() {
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
+            let _ = remove_block();
             set_blocking(false);
             remove_hook();
             prev(info);
@@ -280,6 +282,7 @@ impl SafetyGuard {
 
 impl Drop for SafetyGuard {
     fn drop(&mut self) {
+        let _ = remove_block();
         set_blocking(false);
         remove_hook();
     }
