@@ -2,6 +2,12 @@
 
 All notable changes to Focus Lock are documented here.
 
+## [Unreleased]
+
+### Added
+
+- Hard Mode can now block websites during a session: up to 10 sites configured in the setup screen are mapped to `127.0.0.1` in the Windows hosts file while a Hard session runs (each site plus its `www.` variant), and the block is removed when the session ends, on quit, or on the next startup. Requires running the app as administrator; a Hard session with sites configured refuses to start if the block cannot be applied.
+
 ## [1.1.1] — Unreleased
 
 ### Fixed

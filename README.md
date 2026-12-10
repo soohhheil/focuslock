@@ -53,6 +53,8 @@ Choose how strict your session should be before clicking **Start**:
 
 The session ends after the final work cycle — there is no trailing break after the last work interval.
 
+**Website blocking (Hard Mode only):** in the setup screen you can list up to 10 sites (for example `instagram.com, youtube.com`) to block during a Hard session. Focus Lock maps each site (and its `www.` variant) to `127.0.0.1` in the Windows hosts file when the session starts, so the site cannot be opened in any browser, and removes the block when the session ends, when the app quits, or on the next startup — a site is never left blocked. Writing the hosts file needs administrator rights, so run the app with **Run as administrator**; if the block cannot be applied, a Hard session with sites configured refuses to start instead of silently not blocking anything.
+
 ---
 
 ## Shortcuts & CLI

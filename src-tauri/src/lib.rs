@@ -1,6 +1,7 @@
 mod cli;
 mod native;
 mod settings;
+mod siteblock;
 mod state;
 
 use std::sync::Mutex;
@@ -18,6 +19,7 @@ use native::{
     work_area, SafetyGuard,
 };
 use settings::{FocusMode, HardChallengeKind};
+use siteblock::{parse_blocked_sites, remove_block};
 use state::{AppState, TypedCommand, UiSnapshot, ViewMode};
 
 const SETUP_LOGICAL_W: f64 = 468.0;
@@ -61,9 +63,11 @@ fn compute_widget_size(snap: &UiSnapshot, scale_factor: f64) -> (i32, i32) {
     } else if snap.editor_open {
         (EDITOR_LOGICAL_W, EDITOR_LOGICAL_H)
     } else {
+        // The blocked-sites note adds one line to the compact widget.
+        let extra_h = if snap.sites_blocked { 16.0 } else { 0.0 };
         (
             WIDGET_BASE_W * snap.widget_scale,
-            WIDGET_BASE_H * snap.widget_scale,
+            (WIDGET_BASE_H + extra_h) * snap.widget_scale,
         )
     };
     (
@@ -168,7 +172,10 @@ fn sync_window_for_state(
             set_blocking(false);
             let _ = win.set_ignore_cursor_events(false);
             let pw = (SETUP_LOGICAL_W * scale_factor).round() as i32;
-            let ph = (SETUP_LOGICAL_H * scale_factor).round() as i32;
+            // Hard Mode shows the challenge picker and the blocked-sites
+            // section, so the setup window grows to fit them.
+            let extra_h = if snap.mode == FocusMode::Hard { 88.0 } else { 0.0 };
+            let ph = ((SETUP_LOGICAL_H + extra_h) * scale_factor).round() as i32;
             let area = work_area();
             let x = area.x + (area.w - pw) / 2;
             let y = area.y + (area.h - ph) / 2;
@@ -242,6 +249,8 @@ fn quit_cleanly(app: &AppHandle, state: &SharedState) {
         guard.locked = false;
         guard.persist_settings();
     }
+    // A Hard session ending must also lift the website block.
+    let _ = remove_block();
     set_blocking(false);
     remove_hook();
     close_secondary_lock_windows(app);
@@ -439,6 +448,21 @@ fn set_appearance(
 }
 
 #[tauri::command]
+fn set_blocked_sites(app: AppHandle, state: State<'_, SharedState>, sites: String) -> UiSnapshot {
+    let snap = {
+        let mut guard = lock_shared(&state.0);
+        // Sites can only be edited before a session starts, like the mode.
+        if guard.view == ViewMode::Setup {
+            guard.blocked_sites = parse_blocked_sites(&sites);
+            guard.persist_settings();
+        }
+        guard.snapshot()
+    };
+    let _ = app.emit("state-updated", &snap);
+    snap
+}
+
+#[tauri::command]
 fn open_hard_challenge(app: AppHandle, state: State<'_, SharedState>) -> UiSnapshot {
     let (snap, pos) = {
         let mut guard = lock_shared(&state.0);
@@ -561,12 +585,18 @@ pub fn run() {
     SafetyGuard::install_panic_hook();
     let _guard = SafetyGuard;
     let _ = install_hook();
+    // A previous run may have died while a Hard session was active;
+    // never leave its website block behind.
+    let _ = remove_block();
 
     let cli = CliArgs::parse();
     let start_now = cli.start;
     let mut initial = AppState::new(cli);
     if start_now {
         initial.start_from_current();
+        // Best effort: a `--start` Hard session applies the block too;
+        // a failure here only surfaces in the snapshot's site_block_error.
+        initial.refresh_site_block();
     }
 
     let app = tauri::Builder::default()
@@ -582,6 +612,7 @@ pub fn run() {
             update_live_config,
             set_editor_open,
             set_appearance,
+            set_blocked_sites,
             open_hard_challenge,
             close_hard_challenge,
             submit_hard_challenge,
@@ -732,6 +763,7 @@ pub fn run() {
 
     app.run(|_app_handle, event| {
         if let RunEvent::Exit = event {
+            let _ = remove_block();
             set_blocking(false);
             remove_hook();
         }

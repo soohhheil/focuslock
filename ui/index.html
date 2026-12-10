@@ -61,6 +61,12 @@
             <button class="ch-chip" data-challenge="hold" type="button">نگه‌داشتن ۲۰ ثانیه</button>
           </div>
         </div>
+
+        <div id="blocked-sites-section" class="hard-picker hidden">
+          <label class="small-label" for="blocked-sites-box">سایت‌های بلاک‌شده در حالت سخت:</label>
+          <input id="blocked-sites-box" class="text-input" type="text" placeholder="مثلاً instagram.com, youtube.com" autocomplete="off" spellcheck="false" />
+          <div class="small-hint">در طول سشن سخت، این سایت‌ها در همهٔ مرورگرها باز نمی‌شوند. برای بلاک شدن، برنامه را با Run as administrator اجرا کن.</div>
+        </div>
       </div>
 
       <div class="section-block appearance-box">
@@ -102,6 +108,8 @@
         </div>
 
         <div id="w-clock" class="w-clock" data-drag-surface="true">30:00</div>
+
+        <div id="w-block-note" class="w-block-note hidden" data-drag-surface="true"></div>
 
         <div class="track w-track" data-drag-surface="true">
           <div id="w-bar" class="bar w-bar"></div>

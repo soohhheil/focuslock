@@ -8,6 +8,7 @@ use crate::settings::{
     load_settings, save_settings, FocusMode, HardChallengeKind, Settings, MAX_BREAK_MIN,
     MAX_CYCLES, MAX_WORK_MIN, MIN_BREAK_MIN, MIN_CYCLES, MIN_WORK_MIN,
 };
+use crate::siteblock::{apply_block, remove_block};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -81,6 +82,12 @@ pub struct UiSnapshot {
     pub alt_held: bool,
     pub editor_open: bool,
     pub challenge: HardChallengeSnapshot,
+    /// Sites configured for blocking in Hard Mode.
+    pub blocked_sites: Vec<String>,
+    /// Whether the hosts-file block is currently applied.
+    pub sites_blocked: bool,
+    /// Why applying the block failed, if it did (e.g. app not run as admin).
+    pub site_block_error: Option<String>,
 }
 
 pub fn normalize_digits(raw: &str) -> String {
@@ -322,6 +329,9 @@ pub struct AppState {
     pub cycles: u32,
     pub mode: FocusMode,
     pub hard_challenge: HardChallengeKind,
+    pub blocked_sites: Vec<String>,
+    pub sites_blocked: bool,
+    pub site_block_error: Option<String>,
 
     pub widget_scale: f64,
     pub widget_opacity: f64,
@@ -367,6 +377,9 @@ impl AppState {
             cycles,
             mode: saved.mode,
             hard_challenge: saved.hard_challenge,
+            blocked_sites: saved.blocked_sites,
+            sites_blocked: false,
+            site_block_error: None,
             widget_scale: saved.widget_scale,
             widget_opacity: saved.widget_opacity,
             borderless: saved.borderless,
@@ -389,6 +402,7 @@ impl AppState {
             cycles: self.cycles,
             mode: self.mode,
             hard_challenge: self.hard_challenge,
+            blocked_sites: self.blocked_sites.clone(),
             widget_scale: self.widget_scale,
             widget_opacity: self.widget_opacity,
             borderless: self.borderless,
@@ -433,6 +447,41 @@ impl AppState {
         self.pre_break_chimed = false;
         self.challenge.close();
         self.typed.clear();
+        // Leaving the session also lifts the site block.
+        self.refresh_site_block();
+    }
+
+    /// Applies the hosts-file site block while a Hard Mode session is
+    /// active, and removes it in every other case (Normal mode, setup,
+    /// session over). In tests the real hosts file is never touched: the
+    /// block is treated as successfully applied instead.
+    pub fn refresh_site_block(&mut self) {
+        if self.view != ViewMode::Setup
+            && self.mode == FocusMode::Hard
+            && !self.blocked_sites.is_empty()
+        {
+            if cfg!(test) {
+                self.sites_blocked = true;
+                self.site_block_error = None;
+            } else {
+                match apply_block(&self.blocked_sites) {
+                    Ok(()) => {
+                        self.sites_blocked = true;
+                        self.site_block_error = None;
+                    }
+                    Err(e) => {
+                        self.sites_blocked = false;
+                        self.site_block_error = Some(e);
+                    }
+                }
+            }
+        } else {
+            if !cfg!(test) {
+                let _ = remove_block();
+            }
+            self.sites_blocked = false;
+            self.site_block_error = None;
+        }
     }
 
     pub fn stop_session(&mut self) -> Result<(), String> {
@@ -463,6 +512,15 @@ impl AppState {
         self.persist_settings();
 
         self.start_from_current();
+        self.refresh_site_block();
+        // A Hard session with sites configured must not start if the
+        // block could not be applied (usually: not run as administrator).
+        // Silently starting would let the user open the site anyway.
+        if let Some(err) = &self.site_block_error {
+            let err = err.clone();
+            self.enter_setup();
+            return Err(err);
+        }
         Ok(())
     }
 
@@ -687,6 +745,9 @@ impl AppState {
             alt_held: self.alt_held,
             editor_open: self.editor_open,
             challenge: self.challenge.snapshot(),
+            blocked_sites: self.blocked_sites.clone(),
+            sites_blocked: self.sites_blocked,
+            site_block_error: self.site_block_error.clone(),
         }
     }
 }
@@ -773,6 +834,33 @@ mod tests {
         assert!(!s.next_phase());
         s.toggle_pause();
         assert!(s.paused);
+    }
+
+    #[test]
+    fn hard_session_applies_site_block_and_setup_removes_it() {
+        let mut s = make_state();
+        s.blocked_sites = vec!["instagram.com".to_string()];
+        assert!(s
+            .start_session("30", "5", "4", FocusMode::Hard, HardChallengeKind::Math)
+            .is_ok());
+        // In tests the real hosts file is never touched; the block is
+        // treated as applied.
+        assert!(s.sites_blocked);
+        assert!(s.site_block_error.is_none());
+        assert_eq!(s.snapshot().blocked_sites, vec!["instagram.com"]);
+
+        s.enter_setup();
+        assert!(!s.sites_blocked);
+    }
+
+    #[test]
+    fn normal_session_never_applies_site_block() {
+        let mut s = make_state();
+        s.blocked_sites = vec!["instagram.com".to_string()];
+        assert!(s
+            .start_session("30", "5", "4", FocusMode::Normal, HardChallengeKind::RandomText)
+            .is_ok());
+        assert!(!s.sites_blocked);
     }
 
     #[test]
