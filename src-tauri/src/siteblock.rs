@@ -1,11 +1,18 @@
 //! Website blocking for Hard Mode sessions.
 //!
 //! Mechanism: the Windows `hosts` file. While a Hard Mode session is
-//! active, every configured site (plus its `www.` variant) is mapped to
-//! `127.0.0.1` inside a marked block, so no browser on the machine can
+//! active, every configured site (plus its `www.` variant, plus any
+//! companion domains such as YouTube's short links and embeds) is mapped
+//! to `127.0.0.1` inside a marked block, so no browser on the machine can
 //! reach it. When the session ends — or the app quits, panics, or starts
 //! up again — the marked block is removed, so a site can never stay
 //! blocked after Focus Lock is gone.
+//!
+//! One honest limitation: a hosts file has no wildcards, so it cannot
+//! cover subdomains such as `*.googlevideo.com` — the stream of a YouTube
+//! video that is *already playing* when the session starts keeps flowing
+//! until its tab is closed. The block does stop any *new* YouTube page,
+//! short link, or embed from opening during the session.
 //!
 //! Writing the hosts file needs administrator rights. If the app was not
 //! started with "Run as administrator", applying the block fails and the
@@ -88,14 +95,39 @@ fn blocked_hosts(site: &str) -> Vec<String> {
     vec![site.to_string(), format!("www.{site}")]
 }
 
+/// Extra exact hostnames blocked together with a site, e.g. YouTube's
+/// short links and privacy-enhanced embeds. Only exact hosts: a hosts
+/// file has no wildcards, so this cannot cover `*.googlevideo.com`
+/// subdomains (see the module docs). These companions are expanded only
+/// when the block is written; the user's configured list is unchanged.
+fn companion_domains(site: &str) -> &'static [&'static str] {
+    match site {
+        "youtube.com" | "youtu.be" => &["youtube.com", "youtu.be", "youtube-nocookie.com"],
+        _ => &[],
+    }
+}
+
 /// The marked hosts-file block for the given sites.
 fn build_block(sites: &[String]) -> String {
     let mut block = String::from(BLOCK_START);
     block.push('\n');
+    let mut hosts: Vec<String> = Vec::new();
     for site in sites {
         for host in blocked_hosts(site) {
-            block.push_str(&format!("127.0.0.1 {host}\n"));
+            if !hosts.contains(&host) {
+                hosts.push(host);
+            }
         }
+        for companion in companion_domains(site) {
+            for host in blocked_hosts(companion) {
+                if !hosts.contains(&host) {
+                    hosts.push(host);
+                }
+            }
+        }
+    }
+    for host in hosts {
+        block.push_str(&format!("127.0.0.1 {host}\n"));
     }
     block.push_str(BLOCK_END);
     block.push('\n');
@@ -269,6 +301,24 @@ mod tests {
         assert!(!cleaned.contains("instagram.com"));
         assert!(cleaned.contains("# Copyright"));
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn youtube_block_includes_short_links_and_embeds() {
+        let block = build_block(&["youtube.com".to_string()]);
+        assert!(block.contains("127.0.0.1 youtube.com\n"));
+        assert!(block.contains("127.0.0.1 www.youtube.com\n"));
+        assert!(block.contains("127.0.0.1 youtu.be\n"));
+        assert!(block.contains("127.0.0.1 www.youtube-nocookie.com\n"));
+        // No duplicate lines for the configured site itself.
+        assert_eq!(block.matches("127.0.0.1 youtube.com\n").count(), 1);
+        // Entering the short link implies the main site too.
+        let short = build_block(&["youtu.be".to_string()]);
+        assert!(short.contains("127.0.0.1 youtube.com\n"));
+        // A plain site gets no companions.
+        let plain = build_block(&["example.com".to_string()]);
+        assert!(!plain.contains("youtu.be"));
+        assert!(!plain.contains("youtube-nocookie.com"));
     }
 
     #[test]
