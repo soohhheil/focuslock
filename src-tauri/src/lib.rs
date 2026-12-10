@@ -750,7 +750,7 @@ pub fn run() {
                             let _ = handle.emit("state-updated", &snap);
                         }
                         Action::Quit => {
-                            quit_cleanly(&handle, shared);
+                            quit_cleanly(&handle, &shared);
                             break;
                         }
                     }
